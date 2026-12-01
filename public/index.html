@@ -1,1 +1,264 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Among Us Voice</title>
+<style>
+:root{--bg:#10151c;--panel:#18202b;--line:#2a3646;--ink:#e8edf3;--dim:#8d9bad;--go:#3ddc97;--stop:#ff5d6c;--warn:#ffc857;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 "Trebuchet MS","Segoe UI",system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.wrap{max-width:880px;margin:0 auto;padding:16px;height:100%;display:flex;flex-direction:column;gap:12px}
+h1{font-size:1.5rem;margin:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:block;font-size:.85rem;color:var(--dim);margin:10px 0 4px}
+input,select,button{font:inherit;color:var(--ink)}
+input,select{width:100%;padding:10px;background:#0d1219;border:1px solid var(--line);border-radius:8px}
+button{cursor:pointer;border:0;border-radius:8px;padding:11px 16px;background:#2a3646;font-weight:700}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.primary{background:var(--go);color:#06281a}
+#join{max-width:420px;margin:8vh auto 0}
+#app{display:none;flex:1;min-height:0;flex-direction:column;gap:12px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#mic{min-width:150px}
+#mic.on{background:var(--go);color:#06281a}
+#mic.off{background:var(--stop);color:#2b0409}
+#status{font-size:.9rem;color:var(--dim);flex:1}
+#status b{color:var(--ink)}
+.cols{display:grid;grid-template-columns:1fr 1.4fr;gap:12px;flex:1;min-height:0}
+@media(max-width:640px){.cols{grid-template-columns:1fr;grid-template-rows:auto 1fr}}
+.list{overflow:auto;display:flex;flex-direction:column;gap:8px}
+.peer{display:flex;align-items:center;gap:10px}
+.dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #0006}
+.peer .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vol{width:56px;height:6px;background:#0d1219;border-radius:3px;overflow:hidden}
+.vol i{display:block;height:100%;width:0;background:var(--go)}
+.tag{font-size:.75rem;color:var(--dim)}
+#chat{display:flex;flex-direction:column;min-height:0}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-bottom:8px}
+#log div{word-break:break-word}
+#log .sys{color:var(--dim);font-size:.85rem}
+.send{display:flex;gap:8px}
+.err{color:var(--stop);min-height:1.2em;font-size:.9rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Among Us Voice</h1>
 
+  <div id="join" class="panel">
+    <label for="room">Código da sala (o mesmo do jogo)</label>
+    <input id="room" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="Ex.: ABCDEF">
+    <label for="name">Seu nome</label>
+    <input id="name" maxlength="16" autocomplete="off">
+    <label for="color">Sua cor no jogo</label>
+    <select id="color"></select>
+    <p class="err" id="err"></p>
+    <button class="primary" id="go" style="width:100%">Entrar na sala</button>
+  </div>
+
+  <div id="app">
+    <div class="panel bar">
+      <button id="mic" class="on">Microfone ligado</button>
+      <div id="status"></div>
+    </div>
+    <div class="cols">
+      <div class="panel">
+        <div class="tag" style="margin-bottom:8px">Jogadores na sala</div>
+        <div class="list" id="peers"></div>
+      </div>
+      <div class="panel" id="chat">
+        <div id="log" aria-live="polite"></div>
+        <form class="send" id="chatForm">
+          <input id="msg" maxlength="300" autocomplete="off" placeholder="Escreva para a sala">
+          <button class="primary" type="submit">Enviar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const COLORS = [
+  ['Vermelho','#c51111'],['Azul','#132ed1'],['Verde','#117f2d'],['Rosa','#ed54ba'],['Laranja','#ef7d0d'],['Amarelo','#f5f557'],
+  ['Preto','#3f474e'],['Branco','#d6e0f0'],['Roxo','#6b2fbc'],['Marrom','#71491e'],['Ciano','#38ffdd'],['Lima','#50ef39'],
+  ['Bordô','#5f1d2d'],['Rosa-claro','#ecc0d3'],['Banana','#fffebe'],['Cinza','#708496'],['Bege','#928776'],['Coral','#ec7578']
+];
+const MAX_DIST = 5.5;            // alcance da voz em unidades do jogo
+const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+const $ = (id) => document.getElementById(id);
+
+COLORS.forEach(([n], i) => $('color').add(new Option(n, i)));
+$('name').value = localStorage.getItem('auv_name') || '';
+$('room').value = (new URLSearchParams(location.search).get('sala') || localStorage.getItem('auv_room') || '').toUpperCase();
+$('color').value = localStorage.getItem('auv_color') || '0';
+
+let ws, ctx, localStream, myId, myColor, myName, state = null, micOn = true;
+const peers = new Map(); // id -> {name,color,muted,pc,gain,pan,vol,row}
+
+function log(text, cls, who) {
+  const d = document.createElement('div');
+  if (cls) d.className = cls;
+  if (who) { const s = document.createElement('b'); s.textContent = who + ': '; s.style.color = COLORS[who.color ?? 0]?.[1]; d.append(s); }
+  d.append(document.createTextNode(text));
+  $('log').append(d); $('log').scrollTop = 1e9;
+}
+function logChat(name, color, text) {
+  const d = document.createElement('div');
+  const s = document.createElement('b'); s.textContent = name + ': '; s.style.color = COLORS[color]?.[1] || '#fff';
+  d.append(s, document.createTextNode(text));
+  $('log').append(d); $('log').scrollTop = 1e9;
+}
+
+$('go').onclick = async () => {
+  const room = $('room').value.trim().toUpperCase();
+  myName = $('name').value.trim() || 'Jogador';
+  myColor = Number($('color').value);
+  if (!room) { $('err').textContent = 'Digite o código da sala.'; return; }
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    $('err').textContent = 'Não consegui acessar o microfone. Permita o acesso e abra a página por link https.';
+    return;
+  }
+  localStorage.setItem('auv_name', myName); localStorage.setItem('auv_room', room); localStorage.setItem('auv_color', myColor);
+  $('join').style.display = 'none'; $('app').style.display = 'flex';
+  connect(room);
+};
+
+function connect(room) {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  const tx = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
+  window.tx = tx;
+  ws.onopen = () => tx({ type: 'join', room, name: myName, color: myColor });
+  ws.onclose = () => log('Conexão perdida. Recarregue a página para entrar de novo.', 'sys');
+  ws.onmessage = async (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'welcome') {
+      myId = m.id; state = m.state;
+      log('Você entrou na sala ' + room + '.', 'sys');
+      m.peers.forEach((p) => { addPeer(p); call(p.id); }); // quem chega liga para quem já está
+    } else if (m.type === 'peer-join') { addPeer(m); log(m.name + ' entrou.', 'sys');
+    } else if (m.type === 'peer-leave') { const p = peers.get(m.id); if (p) log(p.name + ' saiu.', 'sys'); removePeer(m.id);
+    } else if (m.type === 'signal') { onSignal(m.from, m.data);
+    } else if (m.type === 'chat') { logChat(m.name, m.color, m.text);
+    } else if (m.type === 'mute') { const p = peers.get(m.id); if (p) { p.muted = m.muted; render(); }
+    } else if (m.type === 'profile') { const p = peers.get(m.id); if (p) { p.name = m.name; p.color = m.color; render(); }
+    } else if (m.type === 'state') { state = m.state; }
+  };
+}
+
+function addPeer(p) {
+  if (peers.has(p.id)) return;
+  peers.set(p.id, { name: p.name, color: p.color, muted: !!p.muted, pc: null, gain: null, pan: null, vol: 1 });
+  render();
+}
+function removePeer(id) {
+  const p = peers.get(id); if (!p) return;
+  p.pc && p.pc.close(); p.gain && p.gain.disconnect();
+  peers.delete(id); render();
+}
+
+function makePC(id) {
+  const p = peers.get(id);
+  const pc = new RTCPeerConnection({ iceServers: ICE });
+  p.pc = pc;
+  localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+  pc.onicecandidate = (e) => e.candidate && tx({ type: 'signal', to: id, data: { candidate: e.candidate } });
+  pc.ontrack = (e) => {
+    const stream = e.streams[0];
+    const keep = new Audio(); keep.muted = true; keep.srcObject = stream; // necessário no Chrome para o áudio fluir
+    const src = ctx.createMediaStreamSource(stream);
+    p.gain = ctx.createGain(); p.gain.gain.value = 0;
+    p.pan = ctx.createStereoPanner();
+    src.connect(p.gain).connect(p.pan).connect(ctx.destination);
+  };
+  return pc;
+}
+async function call(id) {
+  const pc = makePC(id);
+  await pc.setLocalDescription(await pc.createOffer());
+  tx({ type: 'signal', to: id, data: { sdp: pc.localDescription } });
+}
+async function onSignal(from, d) {
+  if (!peers.has(from)) return;
+  const p = peers.get(from);
+  const pc = p.pc || makePC(from);
+  if (d.sdp) {
+    await pc.setRemoteDescription(d.sdp);
+    if (d.sdp.type === 'offer') {
+      await pc.setLocalDescription(await pc.createAnswer());
+      tx({ type: 'signal', to: from, data: { sdp: pc.localDescription } });
+    }
+  } else if (d.candidate) { try { await pc.addIceCandidate(d.candidate); } catch {} }
+}
+
+// ---------- Proximidade ----------
+function volumeFor(p) {
+  const fresh = state && Date.now() - state.t < 5000;   // plugin do host está enviando dados?
+  if (!fresh) return { v: 1, pan: 0, mode: 'livre' };
+  const me = state.players.find((q) => q.color === myColor);
+  const other = state.players.find((q) => q.color === p.color);
+  if (!me || !other) return { v: 1, pan: 0, mode: 'livre' };
+  if (other.dead && !me.dead) return { v: 0, pan: 0, mode: 'jogo' };       // vivos não ouvem fantasmas
+  if (state.meeting) return { v: 1, pan: 0, mode: 'reuniao' };            // reunião: todos se ouvem
+  if (other.dead && me.dead) return { v: 1, pan: 0, mode: 'jogo' };       // fantasmas se ouvem
+  const dx = other.x - me.x, dy = other.y - me.y, d = Math.hypot(dx, dy);
+  const v = Math.max(0, 1 - d / MAX_DIST);
+  return { v: v * v, pan: Math.max(-1, Math.min(1, dx / MAX_DIST)), mode: 'jogo' };
+}
+let mode = 'livre';
+setInterval(() => {
+  if (!ctx) return;
+  for (const p of peers.values()) {
+    const r = volumeFor(p); p.vol = r.v; mode = r.mode;
+    if (p.gain) { p.gain.gain.setTargetAtTime(r.v, ctx.currentTime, 0.05); p.pan.pan.setTargetAtTime(r.pan, ctx.currentTime, 0.05); }
+  }
+  if (!peers.size) mode = (state && Date.now() - state.t < 5000) ? 'jogo' : 'livre';
+  render();
+}, 120);
+
+function render() {
+  const el = $('peers');
+  const ids = [...peers.keys()];
+  if (el.children.length !== ids.length || ids.some((id, i) => el.children[i].dataset.id !== id)) {
+    el.textContent = '';
+    ids.forEach((id) => {
+      const row = document.createElement('div'); row.className = 'peer'; row.dataset.id = id;
+      row.innerHTML = '<span class="dot"></span><span class="nm"></span><span class="tag"></span><span class="vol"><i></i></span>';
+      el.append(row);
+    });
+    if (!ids.length) el.textContent = 'Ninguém mais na sala ainda. Passe o código aos amigos.';
+  }
+  ids.forEach((id, i) => {
+    const p = peers.get(id), row = el.children[i]; if (!row || !row.dataset.id) return;
+    row.children[0].style.background = COLORS[p.color]?.[1] || '#888';
+    row.children[1].textContent = p.name;
+    row.children[2].textContent = p.muted ? 'mudo' : '';
+    row.children[3].firstChild.style.width = Math.round(p.vol * 100) + '%';
+  });
+  const label = { livre: 'Modo livre: todos se ouvem (o plugin do host não está enviando posições).', jogo: 'Proximidade ativa: o volume depende da distância no jogo.', reuniao: 'Reunião: todos se ouvem.' }[mode];
+  $('status').innerHTML = '<b>Sala conectada.</b> ' + label;
+}
+
+// ---------- Microfone e chat ----------
+function setMic(on) {
+  micOn = on;
+  localStream.getAudioTracks().forEach((t) => (t.enabled = on));
+  $('mic').textContent = on ? 'Microfone ligado' : 'Microfone desligado';
+  $('mic').className = on ? 'on' : 'off';
+  tx({ type: 'mute', muted: !on });
+}
+$('mic').onclick = () => setMic(!micOn);
+addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && document.activeElement.tagName !== 'INPUT') setMic(!micOn); });
+$('chatForm').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('msg').value.trim(); if (!text) return;
+  tx({ type: 'chat', text }); logChat(myName, myColor, text); $('msg').value = '';
+};
+</script>
+</body>
+</html>
