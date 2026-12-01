@@ -94,7 +94,8 @@ $('name').value = localStorage.getItem('auv_name') || '';
 $('room').value = (new URLSearchParams(location.search).get('sala') || localStorage.getItem('auv_room') || '').toUpperCase();
 $('color').value = localStorage.getItem('auv_color') || '0';
 
-let ws, ctx, localStream, myId, myColor, myName, state = null, micOn = true;
+const CAN_VOL = (() => { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; })(); // iPhone ignora volume
+let ws, localStream, myId, myColor, myName, state = null, micOn = true;
 const peers = new Map(); // id -> {name,color,muted,pc,gain,pan,vol,row}
 
 function log(text, cls, who) {
@@ -117,8 +118,6 @@ $('go').onclick = async () => {
   myColor = Number($('color').value);
   if (!room) { $('err').textContent = 'Digite o código da sala.'; return; }
   try {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    await ctx.resume();
     localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
     $('err').textContent = 'Não consegui acessar o microfone. Permita o acesso e abra a página por link https.';
@@ -126,6 +125,10 @@ $('go').onclick = async () => {
   }
   localStorage.setItem('auv_name', myName); localStorage.setItem('auv_room', room); localStorage.setItem('auv_color', myColor);
   $('join').style.display = 'none'; $('app').style.display = 'flex';
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Among Us Voice', artist: 'Sala ' + room });
+    navigator.mediaSession.playbackState = 'playing';
+  }
   connect(room);
 };
 
@@ -158,7 +161,8 @@ function addPeer(p) {
 }
 function removePeer(id) {
   const p = peers.get(id); if (!p) return;
-  p.pc && p.pc.close(); p.gain && p.gain.disconnect();
+  p.pc && p.pc.close();
+  if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
   peers.delete(id); render();
 }
 
@@ -169,12 +173,15 @@ function makePC(id) {
   localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
   pc.onicecandidate = (e) => e.candidate && tx({ type: 'signal', to: id, data: { candidate: e.candidate } });
   pc.ontrack = (e) => {
-    const stream = e.streams[0];
-    const keep = new Audio(); keep.muted = true; keep.srcObject = stream; // necessário no Chrome para o áudio fluir
-    const src = ctx.createMediaStreamSource(stream);
-    p.gain = ctx.createGain(); p.gain.gain.value = 0;
-    p.pan = ctx.createStereoPanner();
-    src.connect(p.gain).connect(p.pan).connect(ctx.destination);
+    // Elemento <audio> real: o celular mantém tocando com o navegador em segundo plano
+    const a = document.createElement('audio');
+    a.autoplay = true; a.playsInline = true; a.srcObject = e.streams[0];
+    document.body.append(a);
+    p.audio = a;
+    const tryPlay = () => a.play().catch(() => {});
+    tryPlay();
+    document.addEventListener('touchstart', tryPlay, { once: true });
+    document.addEventListener('click', tryPlay, { once: true });
   };
   return pc;
 }
@@ -212,10 +219,9 @@ function volumeFor(p) {
 }
 let mode = 'livre';
 setInterval(() => {
-  if (!ctx) return;
   for (const p of peers.values()) {
     const r = volumeFor(p); p.vol = r.v; mode = r.mode;
-    if (p.gain) { p.gain.gain.setTargetAtTime(r.v, ctx.currentTime, 0.05); p.pan.pan.setTargetAtTime(r.pan, ctx.currentTime, 0.05); }
+    if (p.audio) { if (CAN_VOL) p.audio.volume = Math.min(1, Math.max(0, r.v)); else p.audio.muted = r.v < 0.15; }
   }
   if (!peers.size) mode = (state && Date.now() - state.t < 5000) ? 'jogo' : 'livre';
   render();
