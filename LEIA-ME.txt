@@ -1,0 +1,47 @@
+AMONG US VOICE - chat de voz por proximidade + chat de texto
+=============================================================
+
+O QUE TEM NA PASTA
+  server.js           servidor (sinalização de voz, chat e estado do jogo)
+  public/index.html   página que todos abrem (celular ou PC)
+  iniciar.bat         inicia tudo no Windows
+  package.json        dependências
+
+REQUISITOS (só no PC do host)
+  Node.js 18 ou mais novo: https://nodejs.org
+
+COMO USAR
+  1. Dê dois cliques em iniciar.bat (na primeira vez ele instala o necessário).
+  2. Para os amigos conseguirem entrar, o link precisa ser https
+     (celular só libera o microfone em https). O jeito mais fácil e grátis:
+       - Instale o cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+       - Em outro terminal rode:  cloudflared tunnel --url http://localhost:3000
+       - Ele mostra um link https://xxxx.trycloudflare.com. Mande para todos.
+     Alternativa: ngrok (ngrok http 3000).
+  3. Cada pessoa abre o link, digita o código da sala do Among Us, nome e a cor
+     que está usando no jogo, e toca em "Entrar na sala".
+     Dica: o link aceita ?sala=ABCDEF para já vir com o código preenchido.
+  4. Botão "Microfone" (ou tecla M no PC) liga e desliga o microfone.
+     O chat de texto fica ao lado e funciona dentro e fora da reunião,
+     só para quem está na mesma sala.
+
+PROXIMIDADE
+  A página só consegue diminuir o volume pela distância se receber as posições
+  dos jogadores. Isso vem do plugin do host (parte 1, ainda não incluída).
+  Enquanto não houver plugin, funciona em MODO LIVRE: todos se ouvem, com
+  microfone e chat de texto normais.
+
+  Formato que o plugin deve enviar (POST a cada ~100 ms):
+    POST http://localhost:3000/api/state/CODIGO_DA_SALA
+    { "meeting": false,
+      "players": [ { "color": 0, "x": 3.2, "y": -1.5, "dead": false } ] }
+  color: 0 Vermelho, 1 Azul, 2 Verde, 3 Rosa, 4 Laranja, 5 Amarelo, 6 Preto,
+         7 Branco, 8 Roxo, 9 Marrom, 10 Ciano, 11 Lima, 12 Bordô, 13 Rosa-claro,
+         14 Banana, 15 Cinza, 16 Bege, 17 Coral
+  Regras aplicadas: reunião = todos se ouvem; vivos não ouvem fantasmas;
+  fantasmas se ouvem entre si.
+  Opcional: defina HOST_KEY no servidor e envie o cabeçalho x-key no POST.
+
+LIMITES
+  - Voz é ponto a ponto (cada um conecta em cada um). Ótimo até uns 10 jogadores.
+  - Sem servidor TURN, algumas redes 4G/corporativas podem não conectar a voz.

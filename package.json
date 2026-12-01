@@ -1,0 +1,8 @@
+{
+  "name": "amongus-voice",
+  "version": "1.0.0",
+  "description": "Chat de voz por proximidade e chat de texto para Among Us (servidor + pagina web)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
